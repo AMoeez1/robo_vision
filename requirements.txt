@@ -1,6 +1,11 @@
-numpy>=2.1.0,<3
-opencv-contrib-python>=4.10.0.84
-mediapipe>=0.10.9,<0.10.22
-pybullet
+
+# Humanoid Robot Dependencies
+# Python 3.12
+
+numpy==1.26.4   
+opencv-contrib-python==4.10.0.84
+mediapipe==0.10.21
+pybullet==3.2.7
+
 # Optional (Phase 5, YOLO object detection). Pulls in PyTorch, which is large:
 # pip install ultralytics

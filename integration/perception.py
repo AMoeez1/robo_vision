@@ -7,6 +7,8 @@ import config
 from vision.face_detection import FaceDetector
 from vision.color_detection import ColorDetector
 from vision.hand_detection import HandDetector
+from vision.pose_detection import PoseDetector
+from vision.obstacle_detection import ObstacleDetector
 from vision.object_detection import ObjectDetector
 from vision.motion_detection import MotionDetector
 from vision.tracking import CentroidTracker
@@ -21,6 +23,8 @@ class PerceptionResult:
     objects: list = field(default_factory=list)    # list[dict]
     motion: list = field(default_factory=list)     # list[Track]
     motion_level: float = 0.0
+    pose: dict = None                              # MediaPipe pose or None
+    obstacle: dict = None                          # obstacle analysis or None
 
 
 def put_text(img, text, org, color=(255, 255, 255), scale=0.5):
@@ -33,6 +37,8 @@ class Perception:
         self.face = FaceDetector()
         self.color = ColorDetector()
         self.hand = HandDetector()
+        self.pose = PoseDetector()
+        self.obstacle = ObstacleDetector()
         self.obj = ObjectDetector()
         self.motion = MotionDetector()
         self.face_tracker = CentroidTracker()
@@ -53,6 +59,10 @@ class Perception:
                 self.notices[name], state = self.face.error, False
             elif name == "hands" and not self.hand.available:
                 self.notices[name], state = self.hand.error, False
+            elif name == "pose" and not self.pose.available:
+                self.notices[name], state = self.pose.error, False
+            elif name == "obstacles":
+                self.obstacle.reset()
             elif name == "objects" and not self.obj.ensure_loaded():
                 self.notices[name], state = self.obj.error, False
             elif name == "motion":
@@ -70,6 +80,8 @@ class Perception:
         res.faces = self.face_tracker.update(self.face.detect(frame) if f["faces"] else [])
         res.colors = self.color_tracker.update(self.color.detect(frame) if f["colors"] else [])
         res.hands = self.hand.detect(frame) if f["hands"] else []
+        res.pose = self.pose.detect(frame) if f["pose"] else None
+        res.obstacle = self.obstacle.detect(frame) if f["obstacles"] else None
         if f["objects"]:
             res.objects = self.obj.detect(frame)
             if self.obj.model is None:                      # inference failed -> auto-disable
@@ -106,6 +118,10 @@ class Perception:
             self._draw_tracks(frame, res.colors, lambda t: config.COLOR_BGR[t.label], "")
         if f["hands"]:
             self.hand.draw(frame, res.hands)
+        if f["pose"]:
+            self.pose.draw(frame, res.pose)
+        if f["obstacles"]:
+            self.obstacle.draw(frame, res.obstacle)
         if f["objects"]:
             for o in res.objects:
                 x, y, w, h = o["bbox"]

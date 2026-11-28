@@ -15,9 +15,11 @@ MIRROR_VIEW = True          # selfie-style view (also makes MediaPipe Left/Right
 FEATURES = {
     "faces": True,
     "colors": True,
-    "hands": True,
+    "hands": False,         # hands + pose together are heavy on CPU; turn on when needed
+    "pose": True,           # full-body pose -> humanoid copies you
     "objects": False,       # YOLO is expensive -> off by default
     "motion": False,
+    "obstacles": False,     # path obstacle warning (point the camera ahead of you)
     "tracking": True,       # tracking overlay (ids, direction, status)
 }
 
@@ -85,3 +87,29 @@ BODY_YAW_RANGE = 0.9
 ROBOT_IDLE_RETURN_S = 2.0           # return to neutral after this long with no look command
 EVENT_COOLDOWN_S = 3.0
 EVENT_STABLE_FRAMES = 5
+
+# ---------------- Body pose mimic ----------------
+POSE_MODEL_COMPLEXITY = 0       # 0 = lite (fast), 1 = full (more accurate, slower)
+POSE_MIN_VIS = 0.5              # landmark visibility needed to use it
+POSE_SMOOTH = 0.5               # 0..1, higher = robot follows faster but jitters more
+POSE_SWAP_SIDES = False         # False: robot acts like your mirror image. True: same-side copy
+POSE_HEAD_FOLLOW = True
+LYING_ANGLE_DEG = 60            # torso this far from vertical in the image => lying
+STANDING_ANGLE_DEG = 40
+STEP_WINDOW_S = 1.6             # seconds of leg motion used to detect walk/run
+STEP_MIN_AMPLITUDE = 0.15       # leg swing, in torso lengths
+WALK_MIN_RATE = 1.0             # steps per second
+RUN_MIN_RATE = 2.3
+POSTURE_HOLD_FRAMES = 5         # frames a new posture must persist before switching
+
+# ---------------- Obstacle warning (single camera, heuristic) ----------------
+OBSTACLE_ROI_TOP = 0.40         # fraction of frame height where the floor region starts
+OBSTACLE_FLOOR_SIGMA = 4.0      # higher = less sensitive
+OBSTACLE_BLOCK_FRACTION = 0.35  # share of a grid cell that must differ from the floor
+OBSTACLE_CAMERA_HEIGHT_M = 1.1  # camera height above floor (for rough distance)
+OBSTACLE_CAMERA_TILT_DEG = 25   # camera tilt down from horizontal
+OBSTACLE_HFOV_DEG = 65
+OBSTACLE_STOP_M = 1.4
+OBSTACLE_CAUTION_M = 2.6
+VOICE_DEFAULT = False
+VOICE_COOLDOWN_S = 3.0

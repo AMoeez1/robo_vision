@@ -11,20 +11,20 @@ FEATURE_ROWS = [
     ("objects", "4  Object detection (YOLO)"),
     ("motion", "5  Motion detection"),
     ("tracking", "6  Tracking overlay"),
+    ("pose", "7  Body mimic (pose)"),
+    ("obstacles", "8  Obstacle warning"),
 ]
 KEYMAP = {"1": "faces", "2": "colors", "3": "hands", "4": "objects", "5": "motion", "6": "tracking",
-          "c": "camera", "r": "robot"}
-BG = (36, 36, 36)
-TXT = (230, 230, 230)
-DIM = (150, 150, 150)
-GOOD = (120, 230, 120)
-BAD = (90, 90, 255)
+          "7": "pose", "8": "obstacles", "c": "camera", "r": "robot", "v": "voice", "f": "calib", "m": "mirror"}
+BG, TXT, DIM = (36, 36, 36), (230, 230, 230), (150, 150, 150)
+GOOD, BAD = (120, 230, 120), (90, 90, 255)
+LEVEL_COLOR = {"clear": GOOD, "caution": (60, 190, 255), "stop": BAD}
 
 
 class Dashboard:
     WINDOW = "Computer Vision (real webcam)"
-    PANEL_W = 310
-    HEIGHT = 560
+    PANEL_W = 330
+    HEIGHT = 680
 
     def __init__(self, perception):
         self.perception = perception
@@ -67,27 +67,33 @@ class Dashboard:
         canvas = np.zeros((max(self.HEIGHT, h), w + self.PANEL_W, 3), np.uint8)
         canvas[:h, :w] = frame
         canvas[:, w:] = BG
-        x0, y = w + 14, 28
+        x0, y = w + 14, 26
         f = self.perception.features
         self._boxes = []
 
-        def line(text, color=TXT, scale=0.5, dy=22):
+        def line(text, color=TXT, scale=0.5, dy=21):
             nonlocal y
             put_text(canvas, text, (x0, y), color, scale)
             y += dy
 
-        line("HUMANOID VISION", (255, 220, 120), 0.65, 28)
+        def wrap(text, color, scale=0.45, width=44):
+            nonlocal y
+            for i in range(0, len(text), width):
+                put_text(canvas, text[i:i + width], (x0, y), color, scale)
+                y += 17
+
+        line("HUMANOID VISION", (255, 220, 120), 0.65, 26)
         fps = info["fps"]
         line(f"FPS: {fps:.1f}", GOOD if fps >= 15 else BAD)
-        line(f"Frame: {w}x{h}   Camera index: {info['camera']}", DIM, 0.45)
-        y += 4
-
+        line(f"Camera {info['camera']} | view {'mirrored' if info['mirror'] else 'normal'} | "
+             f"voice {'ON' if info['voice'] else 'OFF'}", DIM, 0.42)
+        y += 2
         nf = len([t for t in result.faces if t.status == "tracking"])
-        line(f"Face detection: {'ACTIVE' if f['faces'] else 'OFF'}   Faces: {nf if f['faces'] else '-'}")
+        line(f"Faces: {nf}" if f["faces"] else "Faces: off")
         colors = sorted({t.label for t in result.colors if t.status == "tracking"})
-        line("Colors: " + (", ".join(colors) if colors else "-") if f["colors"] else "Colors: off")
+        line(("Colors: " + (", ".join(colors) or "-")) if f["colors"] else "Colors: off")
         hands = "; ".join(f'{hd["hand"]}: {hd["gesture"]}' for hd in result.hands)
-        line("Hands: " + (hands if hands else "-") if f["hands"] else "Hands: off", scale=0.45)
+        line(("Hands: " + (hands or "-")) if f["hands"] else "Hands: off", scale=0.45)
         if f["objects"]:
             counts = {}
             for o in result.objects:
@@ -95,37 +101,44 @@ class Dashboard:
             line("Objects: " + (", ".join(f"{k} x{v}" for k, v in counts.items()) or "-"), scale=0.45)
         else:
             line("Objects: off")
-        line(f"Motion: {result.motion_level:.1f}%  ({len(result.motion)} movers)" if f["motion"] else "Motion: off")
-        y += 4
+        line(f"Motion: {result.motion_level:.1f}%" if f["motion"] else "Motion: off")
+        y += 2
+        if f["pose"]:
+            line("Body: " + info["posture"], (120, 200, 255), 0.5)
+            if info["pose_note"]:
+                wrap(info["pose_note"], DIM)
+        else:
+            line("Body mimic: off")
+        obs = result.obstacle
+        if f["obstacles"] and obs:
+            line(f"Path: {obs['level'].upper()}", LEVEL_COLOR[obs["level"]], 0.55)
+            wrap(obs["instruction"], LEVEL_COLOR[obs["level"]])
+        else:
+            line("Path warning: off")
+        y += 2
         line("Robot: " + info["sim_status"], DIM, 0.45)
         if info["events"]:
-            line("Events: " + info["events"][-1], (120, 200, 255), 0.45)
-        y += 8
+            line("Last event: " + info["events"][-1], (120, 200, 255), 0.45)
+        y += 4
 
-        cv2.line(canvas, (x0 - 4, y - 14), (w + self.PANEL_W - 10, y - 14), (80, 80, 80), 1)
-        put_text(canvas, "Controls (click or press key)", (x0, y), DIM, 0.45)
-        y += 22
+        cv2.line(canvas, (x0 - 4, y - 12), (w + self.PANEL_W - 10, y - 12), (80, 80, 80), 1)
+        put_text(canvas, "Features (click or press number)", (x0, y + 4), DIM, 0.45)
+        y += 24
         for key, label in FEATURE_ROWS:
             on = f[key]
             cv2.rectangle(canvas, (x0, y - 13), (x0 + 16, y + 3), GOOD if on else (90, 90, 90), -1 if on else 1)
             put_text(canvas, label, (x0 + 26, y), TXT if on else DIM, 0.5)
             self._boxes.append((x0, y - 16, w + self.PANEL_W - 10, y + 6, key))
-            y += 26
-        for action, label in (("camera", f"C  Switch camera (now {info['camera']})"),
-                              ("robot", f"R  Robot response: {'ON' if info['robot_on'] else 'OFF'}")):
-            put_text(canvas, label, (x0 + 26, y), TXT, 0.5)
-            cv2.rectangle(canvas, (x0, y - 13), (x0 + 16, y + 3), (200, 160, 60), 1)
-            self._boxes.append((x0, y - 16, w + self.PANEL_W - 10, y + 6, action))
-            y += 26
-        put_text(canvas, "Q / Esc  Quit", (x0 + 26, y), DIM, 0.5)
-        y += 28
+            y += 24
+        y += 4
+        for text in ("C camera   R robot on/off   V voice", "F calibrate floor   M mirror   Q quit"):
+            put_text(canvas, text, (x0, y), DIM, 0.45)
+            y += 18
+        y += 4
         for msg in self.perception.notices.values():
-            for i in range(0, len(msg), 42):
-                put_text(canvas, msg[i:i + 42], (x0, y), BAD, 0.42)
-                y += 16
+            wrap(msg, BAD, 0.42, 46)
 
-        fy = h + 24
-        put_text(canvas, "Real webcam -> OpenCV/MediaPipe. Robot camera is a separate window.", (10, fy), DIM, 0.45)
+        put_text(canvas, "Real webcam -> OpenCV/MediaPipe.  Robot camera is a separate window.", (10, h + 24), DIM, 0.45)
         return canvas
 
     def show(self, canvas):

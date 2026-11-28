@@ -8,7 +8,9 @@ import cv2
 import config
 from vision.camera import Camera
 from integration.perception import Perception
+from integration.pose_mimic import PoseMimic, STAND_Z
 from integration.robot_events import EventGenerator, RobotEventHandler, CONTINUOUS
+from integration.speech import Speaker
 from dashboard import Dashboard
 
 
@@ -66,18 +68,29 @@ def main():
         return 1
 
     perception = Perception()
-    events = EventGenerator()
+    events, mimic, speaker = EventGenerator(), PoseMimic(), Speaker()
     dash = Dashboard(perception)
     sim = make_simulation("off" if args.no_sim else args.sim_mode)
+    sim_alive = sim is not None
     robot_on = config.ROBOT_RESPONSE_ENABLED
+    mirror = config.MIRROR_VIEW
+    prev_features = dict(perception.features)
     recent = deque(maxlen=6)
+    last_level = "clear"
 
     fps, last, n, failures = 0.0, time.perf_counter(), 0, 0
-    sim_alive = sim is not None
     robot_img = None
     try:
         while True:
             t0 = time.perf_counter()
+            f = perception.features
+            # selfie view for body/hands; normal view when the camera is pointed ahead for obstacles
+            if f["obstacles"] and not prev_features["obstacles"] and not f["pose"]:
+                mirror = False
+            if f["pose"] and not prev_features["pose"]:
+                mirror = True
+            prev_features = dict(f)
+
             frame = cam.read()
             if frame is None:
                 failures += 1
@@ -90,24 +103,41 @@ def main():
                     break
                 continue
             failures = 0
-            if config.MIRROR_VIEW:
+            if mirror:
                 frame = cv2.flip(frame, 1)
 
-            result = perception.process(frame)
-            perception.draw(frame, result)
+            result = perception.process(frame)          # uses the clean frame
+            perception.draw(frame, result)              # then draws overlays on it
+
+            cmd = mimic.update(result.pose, result.frame_size, t0) if f["pose"] else None
+            if not f["pose"]:
+                mimic.reset()
             evs = events.generate(result)
             for ev in evs:
                 if ev.type not in CONTINUOUS:
                     recent.append(ev.type)
                     print(f"[event] {ev.type}")
 
+            obs = result.obstacle
+            if obs:
+                if obs["level"] != "clear":
+                    speaker.say(obs["instruction"])
+                elif last_level != "clear":
+                    speaker.say("Path clear.")
+                last_level = obs["level"]
+
             if sim_alive:
                 try:
-                    if robot_on:
-                        for ev in evs:
-                            sim.handler.handle(ev)
-                    dt = t0 - last if n else 1 / 30
-                    sim.update(min(dt, 0.1))
+                    if cmd is not None and robot_on:
+                        sim.controller.apply_mimic(cmd.joints)
+                        sim.humanoid.move_base(cmd.base_z, cmd.base_euler, 0.3)
+                    else:
+                        if robot_on:
+                            for ev in evs:
+                                sim.handler.handle(ev)
+                        if not sim.controller.mimic:
+                            sim.humanoid.move_base(STAND_Z, (0, 0, 0), 0.15)
+                    sim.update(min(t0 - last if n else 1 / 30, 0.1))
                     if n % config.ROBOT_CAMERA_EVERY_N == 0:
                         robot_img = sim.camera.render()
                     if robot_img is not None:
@@ -120,14 +150,22 @@ def main():
 
             now = time.perf_counter()
             if n:
-                fps = 0.9 * fps + 0.1 / max(now - last, 1e-6) if fps else 1 / max(now - last, 1e-6)
+                inst = 1 / max(now - last, 1e-6)
+                fps = 0.9 * fps + 0.1 * inst if fps else inst
             last, n = now, n + 1
 
-            status = "no simulation" if sim is None else ("simulation closed" if not sim_alive else
+            if f["pose"]:
+                if result.pose is None or cmd is None:
+                    posture = "searching..."
+                else:
+                    posture = cmd.posture.upper() + (f"  ({cmd.steps_per_s:.1f} steps/s)" if cmd.steps_per_s else "")
+            else:
+                posture = ""
+            status = ("no simulation" if sim is None else "simulation closed" if not sim_alive else
                       f"{sim.mode} sim, response {'ON' if robot_on else 'OFF'}")
             dash.show(dash.render(frame, result, {
-                "fps": fps, "camera": cam.index, "sim_status": status,
-                "events": list(recent), "robot_on": robot_on}))
+                "fps": fps, "camera": cam.index, "sim_status": status, "events": list(recent),
+                "mirror": mirror, "voice": speaker.enabled, "posture": posture, "pose_note": mimic.note}))
 
             dash.handle_key(cv2.waitKey(max(1, int((1 / config.TARGET_FPS - (time.perf_counter() - t0)) * 1000))))
             quit_now = False
@@ -136,6 +174,12 @@ def main():
                     quit_now = True
                 elif act == "robot":
                     robot_on = not robot_on
+                elif act == "voice":
+                    speaker.enabled = not speaker.enabled
+                elif act == "mirror":
+                    mirror = not mirror
+                elif act == "calib":
+                    perception.obstacle.request_calibration()
                 elif act == "camera":
                     if not cam.cycle():
                         print("[camera] " + cam.last_error)
