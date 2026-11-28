@@ -24,19 +24,25 @@ class HandDetector:
         self.error = _MP_ERROR
         self.hands = None
         if self.available:
-            try:
-                self.hands = mp.solutions.hands.Hands(
-                    static_image_mode=False,
-                    max_num_hands=config.HAND_MAX,
-                    model_complexity=config.HAND_MODEL_COMPLEXITY,
-                    min_detection_confidence=config.HAND_DETECT_CONF,
-                    min_tracking_confidence=config.HAND_TRACK_CONF)
-                self._draw = mp.solutions.drawing_utils
-                self._styles = mp.solutions.drawing_styles
-                self._conn = mp.solutions.hands.HAND_CONNECTIONS
-            except Exception as exc:
+            if not hasattr(mp, "solutions"):
                 self.available = False
-                self.error = f"MediaPipe Hands failed to start: {exc}"
+                self.error = ("MediaPipe Hands failed to start: installed MediaPipe "
+                              "has no 'solutions' module (>=0.10.22). "
+                              "Install a compatible version: pip install 'mediapipe>=0.10.9,<0.10.22'")
+            else:
+                try:
+                    self.hands = mp.solutions.hands.Hands(
+                        static_image_mode=False,
+                        max_num_hands=config.HAND_MAX,
+                        model_complexity=config.HAND_MODEL_COMPLEXITY,
+                        min_detection_confidence=config.HAND_DETECT_CONF,
+                        min_tracking_confidence=config.HAND_TRACK_CONF)
+                    self._draw = mp.solutions.drawing_utils
+                    self._styles = mp.solutions.drawing_styles
+                    self._conn = mp.solutions.hands.HAND_CONNECTIONS
+                except Exception as exc:
+                    self.available = False
+                    self.error = f"MediaPipe Hands failed to start: {exc}"
 
     @staticmethod
     def finger_states(pts):

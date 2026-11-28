@@ -1,6 +1,6 @@
 numpy>=2.1.0,<3
 opencv-contrib-python>=4.10.0.84
-mediapipe>=0.10.30
+mediapipe>=0.10.9,<0.10.22
 pybullet
 # Optional (Phase 5, YOLO object detection). Pulls in PyTorch, which is large:
 # pip install ultralytics
